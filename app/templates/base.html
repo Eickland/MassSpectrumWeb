@@ -19,6 +19,7 @@
     <a href="/analysis" class="{{ 'active' if page == 'analysis' }}">Анализ</a>
     <a href="/journal" class="{{ 'active' if page == 'journal' }}">Лаб. журнал</a>
     <a href="/upload" class="{{ 'active' if page == 'upload' }}">Загрузка</a>
+    {% if catalog_url %}<a href="{{ catalog_url }}">Каталог</a>{% endif %}
   </nav>
 </div></header>
 <main>

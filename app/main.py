@@ -29,8 +29,7 @@ BASE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=BASE / "templates")
 QUALITY_RU = {"good": "хорошее", "reduced mass accuracy": "сниженная точность", "poor": "плохое", "blank": "бланк",
               "": "—"}
-templates.env.globals.update(quality_ru=QUALITY_RU, labels=an.DESCRIPTOR_LABELS,
-                             catalog_url=config.CATALOG_URL)
+templates.env.globals.update(quality_ru=QUALITY_RU, labels=an.DESCRIPTOR_LABELS)
 templates.env.filters["dt"] = lambda d: d.strftime("%d.%m.%Y %H:%M") if d else ""
 templates.env.filters["d"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
 templates.env.filters["num"] = lambda x, n=3: "" if x is None else (f"{x:.{n}f}" if isinstance(x, float) else str(x))
@@ -105,12 +104,21 @@ def _registry(db: Session, project_id: Optional[int] = None):
 
 
 def _page(request: Request, name: str, **ctx):
+    ctx.setdefault("catalog_url", config.CATALOG_URL)
     return templates.TemplateResponse(request, name, {"page": name.split(".")[0], **ctx})
 
 
 @app.get("/", include_in_schema=False)
 def index():
     return RedirectResponse("/samples")
+
+
+@app.get("/catalog", include_in_schema=False)
+def catalog_page():
+    """Ссылка в меню и короткий адрес: уводит в CatalogWeb, если он настроен."""
+    if not config.CATALOG_URL:
+        raise HTTPException(404, "каталог не настроен")
+    return RedirectResponse(config.CATALOG_URL)
 
 
 @app.get("/samples", response_class=HTMLResponse, include_in_schema=False)

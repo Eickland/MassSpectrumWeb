@@ -270,3 +270,17 @@ def test_api_key_required_when_password_set(client, monkeypatch):
     r = client.post("/api/upload", files={"formulas": ("X.csv", b"a")})
     assert r.status_code == 401
     assert client.get("/api/health").status_code == 200
+
+
+def test_catalog_menu_only_when_configured(client, monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "CATALOG_URL", "https://catalog.example.ru")
+    assert 'href="https://catalog.example.ru"' in client.get("/samples").text
+    r = client.get("/catalog", follow_redirects=False)
+    assert r.status_code in (302, 307)
+    assert r.headers["location"] == "https://catalog.example.ru"
+
+    monkeypatch.setattr(config, "CATALOG_URL", "")
+    assert "https://catalog.example.ru" not in client.get("/samples").text
+    assert client.get("/catalog", follow_redirects=False).status_code == 404
