@@ -132,8 +132,12 @@ FORMULA_COLS = {"formula": "formula", "C": "C", "H": "H", "O": "O", "N": "N", "S
 
 
 def ingest_spectrum(db: Session, name: str, formulas_csv: bytes, qc_json: Optional[bytes] = None,
-                    project: Optional[str] = None) -> dict:
-    """Сохраняет загрузку спектра пробы; прежняя загрузка остаётся в истории (is_current = False)."""
+                    project: Optional[str] = None, link: Optional[dict] = None) -> dict:
+    """Сохраняет загрузку спектра пробы; прежняя загрузка остаётся в истории (is_current = False).
+
+    `link` — связь с каталогом: run_id, fid_sha256, sample_id, node, path.
+    """
+    link = link or {}
     F = read_formulas_csv(formulas_csv)
     qc = {}
     if qc_json:
@@ -152,6 +156,7 @@ def ingest_spectrum(db: Session, name: str, formulas_csv: bytes, qc_json: Option
         # тот же файл формул: обновим только QC, если пришёл
         if qc:
             _apply_qc(cur, qc)
+        _apply_link(cur, link)
         db.commit()
         return {"sample": sample.code, "status": "unchanged", "spectrum_id": cur.id, "n_formulas": cur.n_formulas}
     same = db.scalar(select(Spectrum).where(Spectrum.sample_id == sample.id, Spectrum.sha256 == sha))
@@ -160,6 +165,7 @@ def ingest_spectrum(db: Session, name: str, formulas_csv: bytes, qc_json: Option
         # не плодим дубли в истории, только обновляем QC и делаем загрузку актуальной
         if qc:
             _apply_qc(same, qc)
+        _apply_link(same, link)
         if not same.is_current:
             db.execute(update(Spectrum).where(Spectrum.sample_id == sample.id).values(is_current=False))
             same.is_current = True
@@ -171,6 +177,7 @@ def ingest_spectrum(db: Session, name: str, formulas_csv: bytes, qc_json: Option
     desc.update(_clean_json(cl.descriptor_fractions(F)))
     sp = Spectrum(sample=sample, is_current=True, source_name=name, sha256=sha, n_formulas=len(F),
                   descriptors=desc, mz_min=float(F["theo_mz"].min()), mz_max=float(F["theo_mz"].max()))
+    _apply_link(sp, link)
     if "err_ppm" in F and F["err_ppm"].notna().any():
         sp.final_err_rms_ppm = float(np.sqrt(np.nanmean(F["err_ppm"].astype(float) ** 2)))
     _apply_qc(sp, qc)
@@ -194,6 +201,22 @@ def ingest_spectrum(db: Session, name: str, formulas_csv: bytes, qc_json: Option
     db.commit()
     return {"sample": sample.code, "status": "created", "spectrum_id": sp.id, "n_formulas": len(F),
             "quality": sp.quality or None}
+
+
+def _apply_link(sp: Spectrum, link: dict):
+    """Записывает связь с каталогом, если она передана."""
+    if not link:
+        return
+    if link.get("run_id"):
+        sp.raw_run_id = str(link["run_id"])
+    if link.get("fid_sha256"):
+        sp.raw_fid_sha256 = str(link["fid_sha256"])
+    if link.get("sample_id"):
+        sp.raw_sample_id = str(link["sample_id"])
+    if link.get("node"):
+        sp.raw_node = str(link["node"])
+    if link.get("path"):
+        sp.raw_path = str(link["path"])
 
 
 def _apply_qc(sp: Spectrum, qc: dict):
@@ -230,7 +253,8 @@ SKIP_STEMS = {"BLANK", "all_formulas", "summary_descriptors", "summary_qc", "bla
               "statistics_without_poor"}
 
 
-def ingest_files(db: Session, files: list[tuple[str, bytes]], project: Optional[str] = None) -> list[dict]:
+def ingest_files(db: Session, files: list[tuple[str, bytes]], project: Optional[str] = None,
+                 link: Optional[dict] = None) -> list[dict]:
     """Набор файлов (CSV формул и JSON QC, сопоставляются по имени пробы) или zip папки результатов run_batch."""
     expanded: list[tuple[str, bytes]] = []
     for fn, data in files:
@@ -261,7 +285,7 @@ def ingest_files(db: Session, files: list[tuple[str, bytes]], project: Optional[
             out.append({"sample": name, "status": "error", "error": "нет CSV формул (есть только QC)"})
             continue
         try:
-            out.append(ingest_spectrum(db, name, d["formulas"], d.get("qc"), project))
+            out.append(ingest_spectrum(db, name, d["formulas"], d.get("qc"), project, link))
         except IngestError as e:
             db.rollback()
             out.append({"sample": name, "status": "error", "error": str(e)})

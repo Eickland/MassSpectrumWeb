@@ -20,15 +20,17 @@ from sqlalchemy.orm import Session, selectinload
 
 from . import analysis as an
 from . import backfill, config, humspectra, journal
-from .db import SessionLocal, get_db, init_db
+from .db import SessionLocal, engine, get_db, init_db
 from .ingest import IngestError, get_or_create_project, ingest_files
+from .migrate import ensure_schema
 from .models import Formula, Project, Sample, Spectrum
 
 BASE = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=BASE / "templates")
 QUALITY_RU = {"good": "хорошее", "reduced mass accuracy": "сниженная точность", "poor": "плохое", "blank": "бланк",
               "": "—"}
-templates.env.globals.update(quality_ru=QUALITY_RU, labels=an.DESCRIPTOR_LABELS)
+templates.env.globals.update(quality_ru=QUALITY_RU, labels=an.DESCRIPTOR_LABELS,
+                             catalog_url=config.CATALOG_URL)
 templates.env.filters["dt"] = lambda d: d.strftime("%d.%m.%Y %H:%M") if d else ""
 templates.env.filters["d"] = lambda d: d.strftime("%d.%m.%Y") if d else ""
 templates.env.filters["num"] = lambda x, n=3: "" if x is None else (f"{x:.{n}f}" if isinstance(x, float) else str(x))
@@ -37,6 +39,7 @@ templates.env.filters["num"] = lambda x, n=3: "" if x is None else (f"{x:.{n}f}"
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
+    ensure_schema(engine)
     log = logging.getLogger("uvicorn.error")
     legacy = config.DATA_PATH / "lab_journal.xlsx"
     if legacy.exists():  # первый запуск: переносим прежний журнал (Excel) в пустую БД
@@ -176,11 +179,17 @@ def upload_page(request: Request, db: Session = Depends(get_db)):
 async def upload(files: list[UploadFile] = File(default=[]), file: Optional[UploadFile] = File(default=None),
                  formulas: Optional[UploadFile] = File(default=None), qc: Optional[UploadFile] = File(default=None),
                  sample: Optional[str] = Form(default=None), project: Optional[str] = Form(default=None),
+                 run_id: Optional[str] = Form(default=None),
+                 fid_sha256: Optional[str] = Form(default=None),
+                 sample_id: Optional[str] = Form(default=None),
+                 raw_node: Optional[str] = Form(default=None),
+                 raw_path: Optional[str] = Form(default=None),
                  db: Session = Depends(get_db)):
     """
     Результаты конвейера: formulas/<проба>.csv и qc/<проба>.json.
     Варианты: formulas+qc (+sample) — одна проба; files — набор CSV/JSON или zip папки результатов run_batch.
     Пробы сопоставляются по имени файла; project назначается пробам без проекта.
+    Необязательная связь с каталогом: run_id, fid_sha256, sample_id, raw_node, raw_path.
     """
     items: list[tuple[str, bytes]] = []
     limit = config.MAX_UPLOAD_MB << 20
@@ -195,7 +204,9 @@ async def upload(files: list[UploadFile] = File(default=[]), file: Optional[Uplo
         raise HTTPException(400, "нет файлов")
     if any(len(d) > limit for _, d in items):
         raise HTTPException(413, f"файл больше {config.MAX_UPLOAD_MB} МБ")
-    res = ingest_files(db, items, project or None)
+    res = ingest_files(db, items, project or None,
+                       link={"run_id": run_id, "fid_sha256": fid_sha256, "sample_id": sample_id,
+                             "node": raw_node, "path": raw_path})
     ok = [r for r in res if r["status"] != "error"]
     return JSONResponse({"results": res, "ok": len(ok), "errors": len(res) - len(ok)},
                         status_code=200 if ok or not res else 422)
@@ -223,6 +234,10 @@ def sample_json(s: Sample) -> dict:
         "uploaded_at": sp.uploaded_at.isoformat() if sp else None, "n_formulas": sp.n_formulas if sp else None,
         "quality": sp.quality if sp else None, "assign_tol_ppm": sp.assign_tol_ppm if sp else None,
         "err_rms_ppm": sp.final_err_rms_ppm if sp else None, "n_uploads": len(s.spectra),
+        "raw_run_id": sp.raw_run_id if sp else None,
+        "raw_sample_id": sp.raw_sample_id if sp else None,
+        "raw_fid_sha256": sp.raw_fid_sha256 if sp else None,
+        "raw_path": sp.raw_path if sp else None,
     })
 
 
@@ -237,7 +252,9 @@ def api_sample(code: str, db: Session = Depends(get_db)):
     s = _sample(db, code)
     d = sample_json(s)
     d["spectra"] = [an.clean({"id": x.id, "uploaded_at": x.uploaded_at.isoformat(), "is_current": x.is_current,
-                              "n_formulas": x.n_formulas, "quality": x.quality, "source_name": x.source_name})
+                              "n_formulas": x.n_formulas, "quality": x.quality, "source_name": x.source_name,
+                              "raw_run_id": x.raw_run_id, "raw_sample_id": x.raw_sample_id,
+                              "raw_fid_sha256": x.raw_fid_sha256, "raw_path": x.raw_path})
                     for x in s.spectra]
     d["descriptors"] = s.current.descriptors if s.current else {}
     d["qc"] = s.current.qc if s.current else {}

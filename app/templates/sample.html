@@ -60,6 +60,18 @@
   {% endif %}
 </div>
 
+{% if sp and sp.raw_run_id %}
+<div class="panel" style="margin-top:16px">
+  <h3>Сырьё в каталоге</h3>
+  <dl class="kv">
+    <dt>Съёмка</dt><dd><code>{{ sp.raw_run_id }}</code>{% if sp.raw_sample_id %} · образец <code>{{ sp.raw_sample_id }}</code>{% endif %}{% if catalog_url and sp.raw_sample_id %} · <a href="{{ catalog_url }}/samples/{{ sp.raw_sample_id }}">открыть в каталоге</a>{% endif %}</dd>
+    <dt>fid</dt><dd class="code" title="{{ sp.raw_fid_sha256 }}">{{ (sp.raw_fid_sha256 or '')[:16] }}…</dd>
+    <dt>Узел</dt><dd>{{ sp.raw_node or 'home-pc' }}</dd>
+    {% if sp.raw_path %}<dt>Путь</dt><dd class="code">{{ sp.raw_path }}</dd>{% endif %}
+  </dl>
+</div>
+{% endif %}
+
 {% if sp %}
 <div class="panel" style="margin-top:16px">
   <div class="tabs" id="tabs">

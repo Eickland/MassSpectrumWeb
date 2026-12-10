@@ -77,6 +77,12 @@ class Spectrum(Base):
     qc: Mapped[dict] = mapped_column(JSON, default=dict)                      # qc/<проба>.json без descriptors
     params: Mapped[dict] = mapped_column(JSON, default=dict)                  # PipelineParams
     descriptors: Mapped[dict] = mapped_column(JSON, default=dict)             # sample_descriptors (пересчёт сервером)
+    # связь с CatalogWeb / Main_db: какая именно съёмка дала эти формулы
+    raw_run_id: Mapped[str] = mapped_column(String(40), default="", index=True)
+    raw_fid_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    raw_sample_id: Mapped[str] = mapped_column(String(40), default="")
+    raw_node: Mapped[str] = mapped_column(String(100), default="home-pc")
+    raw_path: Mapped[str] = mapped_column(String(1000), default="")
 
     sample: Mapped[Sample] = relationship(back_populates="spectra")
     formulas: Mapped[list["Formula"]] = relationship(back_populates="spectrum", cascade="all, delete-orphan",
